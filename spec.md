@@ -119,6 +119,15 @@ There is no swinging-load physics. The crane hook and load move directly to the 
 - Restart clears score, timer, placements, and crane position.
 - Pause stops crane movement, workers, and the timer.
 
+## Summary files
+- Provide File-menu actions to save a game summary as CSV, export it as an Excel `.xlsx` workbook, and open a previously exported summary.
+- Also provide CSV and Excel export actions from the end-of-round dialog.
+- Include these columns: record type, load ID, load weight in pounds, time per load in seconds, score, time remaining in seconds, and round status.
+- Record one row for each delivered load, with its elapsed active play time from pickup to delivery, its score after delivery, and time remaining at delivery. Paused time is excluded.
+- If a load is attached but not delivered when the summary is saved, include its elapsed active time so far as an in-progress load row.
+- Include a round summary row with final/current score, time remaining, and round status.
+- Opening a summary displays its rows in a window; it does not resume or restore a game.
+
 ## Workers
 - Two construction workers move continuously at a fixed horizontal speed across the building.
 - A worker is considered hit when an attached or released load overlaps the worker's position and footprint.
@@ -154,6 +163,8 @@ Required test cases:
 - Invalid load data is ignored and does not score or tip.
 - A load/worker collision ends the round and displays the skull.
 - Slider changes use 10-pound increments and update capacity immediately.
+- CSV and Excel exports contain per-load timing and score/time-remaining data plus a round summary.
+- An exported CSV or Excel summary opens in the summary viewer.
 
 ## Accessibility
 - Status values include visible text, not only a meter or color.

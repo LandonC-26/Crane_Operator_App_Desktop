@@ -37,3 +37,15 @@ Keep prompts used to plan or work on this project in this file.
 - **Asked:** Run all validation cases in `spec.md` against the app's calculations and report expected versus actual values.
 - **Changed:** Ran the existing test suite plus targeted model and Tkinter checks for the documented calculations, limits, zones, score, timer, pause, restart, workers, sliders, keyboard, and resizing.
 - **Worked:** Yes; all checks passed after accounting for the 1280x720 test display's vertical size limit.
+
+## Summary file exports
+
+- **Asked:** Save game summaries with per-load time, score, and remaining time; also export results to CSV or Excel.
+- **Changed:** Added CSV and `.xlsx` exports, opening exported summaries in a table, per-load active-time tracking, and documented the file format in `spec.md`.
+- **Worked:** Yes; all 15 tests passed, including CSV/XLSX round trips, and the summary viewer displayed exported rows.
+
+## Summary export formats
+
+- **Asked:** Add Excel export alongside the summary-file feature.
+- **Changed:** Added a standard-library `.xlsx` workbook export, File-menu save/open actions, and CSV/Excel save options in the end-of-round dialog.
+- **Worked:** Yes; all 17 tests passed, and both formats saved and reopened with the expected summary rows.

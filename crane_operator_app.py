@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import math
+import csv
 import tkinter as tk
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
+from xml.etree import ElementTree as ET
 
 
 LOAD_CHART = ((50, 400), (75, 375), (100, 350), (125, 325), (150, 300))
@@ -13,6 +16,15 @@ RADIUS_SPEED = 29.75
 HEIGHT_SPEED = 21.25
 ROTATION_SPEED = 63.75
 BEST_SCORE_PATH = Path.home() / ".crane_operator_1_best_score"
+SUMMARY_FIELDS = (
+    "record_type",
+    "load_id",
+    "load_weight_lb",
+    "time_per_load_seconds",
+    "score",
+    "time_remaining_seconds",
+    "round_status",
+)
 KEY_ACTIONS = {
     "left": "left",
     "a": "left",
@@ -42,6 +54,15 @@ class Worker:
 
 
 @dataclass
+class DeliveryResult:
+    load_id: int
+    weight: int
+    time_per_load_seconds: float
+    score: int
+    time_remaining_seconds: float
+
+
+@dataclass
 class CraneGame:
     radius: float = 55.0
     height: float = 300.0
@@ -59,6 +80,8 @@ class CraneGame:
     ended: bool = False
     end_reason: str | None = None
     status: str = "Select a staging load and move it to the building."
+    load_started_remaining_seconds: float | None = None
+    delivery_results: list[DeliveryResult] = field(default_factory=list)
     workers: list[Worker] = field(
         default_factory=lambda: [Worker(52.0, 1), Worker(76.0, -1)]
     )
@@ -125,10 +148,27 @@ class CraneGame:
                 return False
 
             load_id = self.attached_load_id
-            self.loads[load_id].delivered = True
+            load = self.loads[load_id]
+            started_at = self.load_started_remaining_seconds
+            elapsed = (
+                0.0
+                if started_at is None
+                else max(0.0, started_at - self.remaining_seconds)
+            )
+            load.delivered = True
             self.attached_load_id = None
+            self.load_started_remaining_seconds = None
             self.deliveries += 1
             self.score += 100 + math.floor(self.remaining_seconds) * 10
+            self.delivery_results.append(
+                DeliveryResult(
+                    load_id=load_id,
+                    weight=load.weight,
+                    time_per_load_seconds=round(elapsed, 3),
+                    score=self.score,
+                    time_remaining_seconds=round(self.remaining_seconds, 3),
+                )
+            )
             self.status = f"Load {load_id} delivered successfully."
             if self.deliveries == len(self.loads):
                 self._end("win", f"All loads delivered. Final score: {self.score}.")
@@ -150,6 +190,7 @@ class CraneGame:
             return False
 
         self.attached_load_id = next_load
+        self.load_started_remaining_seconds = self.remaining_seconds
         self.status = f"Load {next_load} attached: {self.loads[next_load].weight} lb."
         if self.capacity_percent >= 100:
             self._end("tip", "Tip danger - crane capacity exceeded.")
@@ -172,6 +213,8 @@ class CraneGame:
         }
         self.attached_load_id = None
         self.deliveries = 0
+        self.load_started_remaining_seconds = None
+        self.delivery_results.clear()
         self.score = 0
         self.remaining_seconds = 180.0
         self.paused = False
@@ -238,6 +281,305 @@ class CraneGame:
         self.status = status
 
 
+def build_summary_rows(game: CraneGame) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for result in game.delivery_results:
+        rows.append(
+            {
+                "record_type": "load_delivery",
+                "load_id": result.load_id,
+                "load_weight_lb": result.weight,
+                "time_per_load_seconds": result.time_per_load_seconds,
+                "score": result.score,
+                "time_remaining_seconds": result.time_remaining_seconds,
+                "round_status": "delivered",
+            }
+        )
+
+    if game.attached_load is not None:
+        started_at = game.load_started_remaining_seconds
+        elapsed = (
+            0.0
+            if started_at is None
+            else max(0.0, started_at - game.remaining_seconds)
+        )
+        rows.append(
+            {
+                "record_type": "load_in_progress",
+                "load_id": game.attached_load_id,
+                "load_weight_lb": game.attached_load.weight,
+                "time_per_load_seconds": round(elapsed, 3),
+                "score": game.score,
+                "time_remaining_seconds": round(game.remaining_seconds, 3),
+                "round_status": "in_progress",
+            }
+        )
+
+    status_by_reason = {
+        "tip": "tipped",
+        "worker": "worker_hit",
+        "time": "time_expired",
+        "win": "won",
+    }
+    round_status = status_by_reason.get(
+        game.end_reason,
+        "paused" if game.paused else "in_progress",
+    )
+    rows.append(
+        {
+            "record_type": "round_summary",
+            "load_id": "",
+            "load_weight_lb": "",
+            "time_per_load_seconds": "",
+            "score": game.score,
+            "time_remaining_seconds": round(game.remaining_seconds, 3),
+            "round_status": round_status,
+        }
+    )
+    return rows
+
+
+def save_summary_csv(path: Path, game: CraneGame) -> None:
+    with path.open("w", newline="", encoding="utf-8-sig") as file:
+        writer = csv.DictWriter(file, fieldnames=SUMMARY_FIELDS)
+        writer.writeheader()
+        writer.writerows(build_summary_rows(game))
+
+
+_XLSX_MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_XLSX_DOC_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_XLSX_PACKAGE_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_XLSX_CONTENT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
+ET.register_namespace("main", _XLSX_MAIN_NS)
+ET.register_namespace("r", _XLSX_DOC_REL_NS)
+ET.register_namespace("rel", _XLSX_PACKAGE_REL_NS)
+ET.register_namespace("ct", _XLSX_CONTENT_NS)
+
+
+def _xml_tag(namespace: str, name: str) -> str:
+    return f"{{{namespace}}}{name}"
+
+
+def _xml_bytes(element: ET.Element) -> bytes:
+    return ET.tostring(element, encoding="utf-8", xml_declaration=True)
+
+
+def _column_name(index: int) -> str:
+    name = ""
+    while index:
+        index, remainder = divmod(index - 1, 26)
+        name = chr(65 + remainder) + name
+    return name
+
+
+def save_summary_xlsx(path: Path, game: CraneGame) -> None:
+    rows = build_summary_rows(game)
+    all_rows = [list(SUMMARY_FIELDS)]
+    all_rows.extend([[row[field] for field in SUMMARY_FIELDS] for row in rows])
+
+    content_types = ET.Element(_xml_tag(_XLSX_CONTENT_NS, "Types"))
+    ET.SubElement(
+        content_types,
+        _xml_tag(_XLSX_CONTENT_NS, "Default"),
+        {
+            "Extension": "rels",
+            "ContentType": "application/vnd.openxmlformats-package.relationships+xml",
+        },
+    )
+    ET.SubElement(
+        content_types,
+        _xml_tag(_XLSX_CONTENT_NS, "Default"),
+        {"Extension": "xml", "ContentType": "application/xml"},
+    )
+    ET.SubElement(
+        content_types,
+        _xml_tag(_XLSX_CONTENT_NS, "Override"),
+        {
+            "PartName": "/xl/workbook.xml",
+            "ContentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+        },
+    )
+    ET.SubElement(
+        content_types,
+        _xml_tag(_XLSX_CONTENT_NS, "Override"),
+        {
+            "PartName": "/xl/worksheets/sheet1.xml",
+            "ContentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml",
+        },
+    )
+
+    package_relationships = ET.Element(
+        _xml_tag(_XLSX_PACKAGE_REL_NS, "Relationships")
+    )
+    ET.SubElement(
+        package_relationships,
+        _xml_tag(_XLSX_PACKAGE_REL_NS, "Relationship"),
+        {
+            "Id": "rId1",
+            "Type": f"{_XLSX_DOC_REL_NS}/officeDocument",
+            "Target": "xl/workbook.xml",
+        },
+    )
+
+    workbook = ET.Element(_xml_tag(_XLSX_MAIN_NS, "workbook"))
+    book_views = ET.SubElement(workbook, _xml_tag(_XLSX_MAIN_NS, "bookViews"))
+    ET.SubElement(book_views, _xml_tag(_XLSX_MAIN_NS, "workbookView"))
+    sheets = ET.SubElement(workbook, _xml_tag(_XLSX_MAIN_NS, "sheets"))
+    ET.SubElement(
+        sheets,
+        _xml_tag(_XLSX_MAIN_NS, "sheet"),
+        {
+            "name": "Summary",
+            "sheetId": "1",
+            _xml_tag(_XLSX_DOC_REL_NS, "id"): "rId1",
+        },
+    )
+    workbook_relationships = ET.Element(
+        _xml_tag(_XLSX_PACKAGE_REL_NS, "Relationships")
+    )
+    ET.SubElement(
+        workbook_relationships,
+        _xml_tag(_XLSX_PACKAGE_REL_NS, "Relationship"),
+        {
+            "Id": "rId1",
+            "Type": f"{_XLSX_DOC_REL_NS}/worksheet",
+            "Target": "worksheets/sheet1.xml",
+        },
+    )
+
+    worksheet = ET.Element(_xml_tag(_XLSX_MAIN_NS, "worksheet"))
+    ET.SubElement(
+        worksheet,
+        _xml_tag(_XLSX_MAIN_NS, "dimension"),
+        {"ref": f"A1:{_column_name(len(SUMMARY_FIELDS))}{len(all_rows)}"},
+    )
+    sheet_views = ET.SubElement(worksheet, _xml_tag(_XLSX_MAIN_NS, "sheetViews"))
+    ET.SubElement(
+        sheet_views,
+        _xml_tag(_XLSX_MAIN_NS, "sheetView"),
+        {"workbookViewId": "0"},
+    )
+    sheet_data = ET.SubElement(worksheet, _xml_tag(_XLSX_MAIN_NS, "sheetData"))
+    for row_number, values in enumerate(all_rows, start=1):
+        row_element = ET.SubElement(
+            sheet_data, _xml_tag(_XLSX_MAIN_NS, "row"), {"r": str(row_number)}
+        )
+        for column_number, value in enumerate(values, start=1):
+            cell = ET.SubElement(
+                row_element,
+                _xml_tag(_XLSX_MAIN_NS, "c"),
+                {"r": f"{_column_name(column_number)}{row_number}"},
+            )
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                ET.SubElement(cell, _xml_tag(_XLSX_MAIN_NS, "v")).text = str(value)
+            else:
+                cell.set("t", "inlineStr")
+                inline_string = ET.SubElement(cell, _xml_tag(_XLSX_MAIN_NS, "is"))
+                ET.SubElement(
+                    inline_string, _xml_tag(_XLSX_MAIN_NS, "t")
+                ).text = str(value)
+
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as workbook_file:
+        workbook_file.writestr("[Content_Types].xml", _xml_bytes(content_types))
+        workbook_file.writestr("_rels/.rels", _xml_bytes(package_relationships))
+        workbook_file.writestr("xl/workbook.xml", _xml_bytes(workbook))
+        workbook_file.writestr(
+            "xl/_rels/workbook.xml.rels", _xml_bytes(workbook_relationships)
+        )
+        workbook_file.writestr(
+            "xl/worksheets/sheet1.xml", _xml_bytes(worksheet)
+        )
+
+
+def _read_xlsx_rows(path: Path) -> tuple[list[str], list[dict[str, str]]]:
+    namespace = {"main": _XLSX_MAIN_NS}
+    with zipfile.ZipFile(path) as workbook_file:
+        worksheet = ET.fromstring(workbook_file.read("xl/worksheets/sheet1.xml"))
+        shared_strings: list[str] = []
+        if "xl/sharedStrings.xml" in workbook_file.namelist():
+            shared_root = ET.fromstring(workbook_file.read("xl/sharedStrings.xml"))
+            for item in shared_root.findall("main:si", namespace):
+                shared_strings.append(
+                    "".join(
+                        text.text or ""
+                        for text in item.iter(_xml_tag(_XLSX_MAIN_NS, "t"))
+                    )
+                )
+
+        matrix: list[list[str]] = []
+        for row in worksheet.findall(".//main:sheetData/main:row", namespace):
+            values_by_column: dict[int, str] = {}
+            for cell in row.findall("main:c", namespace):
+                reference = cell.attrib.get("r", "")
+                column = "".join(char for char in reference if char.isalpha())
+                column_index = 0
+                for char in column.upper():
+                    column_index = column_index * 26 + ord(char) - 64
+                value_element = cell.find("main:v", namespace)
+                cell_type = cell.attrib.get("t")
+                if cell_type == "inlineStr":
+                    inline_text = cell.find("main:is", namespace)
+                    value = (
+                        ""
+                        if inline_text is None
+                        else "".join(
+                            text.text or ""
+                            for text in inline_text.iter(
+                                _xml_tag(_XLSX_MAIN_NS, "t")
+                            )
+                        )
+                    )
+                elif value_element is None or value_element.text is None:
+                    value = ""
+                elif cell_type == "s":
+                    value = shared_strings[int(value_element.text)]
+                else:
+                    value = value_element.text
+                values_by_column[column_index - 1] = value
+            if values_by_column:
+                row_length = max(values_by_column) + 1
+                matrix.append(
+                    [values_by_column.get(index, "") for index in range(row_length)]
+                )
+
+    if not matrix:
+        raise ValueError("The Excel workbook does not contain a summary sheet.")
+    headers = matrix[0]
+    rows = [
+        {
+            header: values[index] if index < len(values) else ""
+            for index, header in enumerate(headers)
+        }
+        for values in matrix[1:]
+    ]
+    return headers, rows
+
+
+def open_summary_file(path: Path) -> list[dict[str, str]]:
+    if path.suffix.lower() == ".csv":
+        with path.open("r", newline="", encoding="utf-8-sig") as file:
+            reader = csv.DictReader(file)
+            headers = reader.fieldnames or []
+            raw_rows = list(reader)
+    elif path.suffix.lower() == ".xlsx":
+        headers, raw_rows = _read_xlsx_rows(path)
+    else:
+        raise ValueError("Choose a Crane Operator CSV or Excel (.xlsx) summary.")
+
+    if tuple(headers) != SUMMARY_FIELDS:
+        raise ValueError("This file is not a Crane Operator summary.")
+    if not raw_rows or not any(
+        row.get("record_type") == "round_summary" for row in raw_rows
+    ):
+        raise ValueError("The summary file is missing its round summary record.")
+    if any(None in row or any(value is None for value in row.values()) for row in raw_rows):
+        raise ValueError("The summary file contains a malformed row.")
+    return [
+        {field: str(row.get(field, "")) for field in SUMMARY_FIELDS}
+        for row in raw_rows
+    ]
+
+
 class CraneOperatorApp:
     COLORS = {
         "ink": "#17243a",
@@ -269,6 +611,7 @@ class CraneOperatorApp:
         self.root.minsize(1000, 720)
         self.root.configure(bg=self.COLORS["paper"])
         self._configure_style()
+        self._build_menus()
         self._build_window()
         self._bind_keyboard()
         self.root.protocol("WM_DELETE_WINDOW", self.root.destroy)
@@ -294,6 +637,22 @@ class CraneOperatorApp:
         style.configure("Value.TLabel", font=("Segoe UI", 18, "bold"))
         style.configure("Status.TLabel", wraplength=220)
         style.configure("TButton", padding=(8, 6))
+
+    def _build_menus(self) -> None:
+        menu_bar = tk.Menu(self.root)
+        file_menu = tk.Menu(menu_bar, tearoff=False)
+        file_menu.add_command(
+            label="Save summary as CSV...",
+            command=lambda: self._save_summary("csv"),
+        )
+        file_menu.add_command(
+            label="Export summary to Excel...",
+            command=lambda: self._save_summary("xlsx"),
+        )
+        file_menu.add_separator()
+        file_menu.add_command(label="Open summary...", command=self._open_summary)
+        menu_bar.add_cascade(label="File", menu=file_menu)
+        self.root.configure(menu=menu_bar)
 
     def _build_window(self) -> None:
         self.root.columnconfigure(1, weight=1)
@@ -642,8 +1001,18 @@ class CraneOperatorApp:
         ttk.Label(frame, text=f"Final score: {self.game.score}").grid(
             row=2, column=0, sticky="w", pady=(0, 12)
         )
+        ttk.Button(
+            frame,
+            text="Save summary as CSV...",
+            command=lambda: self._save_summary("csv"),
+        ).grid(row=3, column=0, sticky="ew", pady=2)
+        ttk.Button(
+            frame,
+            text="Export summary to Excel...",
+            command=lambda: self._save_summary("xlsx"),
+        ).grid(row=4, column=0, sticky="ew", pady=2)
         ttk.Button(frame, text="Restart round", command=self._reset).grid(
-            row=3, column=0, sticky="ew"
+            row=5, column=0, sticky="ew", pady=(6, 0)
         )
         dialog.protocol("WM_DELETE_WINDOW", self._reset)
         dialog.grab_set()
@@ -652,6 +1021,128 @@ class CraneOperatorApp:
         x = self.root.winfo_rootx() + (self.root.winfo_width() - dialog.winfo_width()) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - dialog.winfo_height()) // 2
         dialog.geometry(f"+{x}+{y}")
+
+    def _save_summary(self, file_format: str) -> None:
+        if file_format == "csv":
+            extension = ".csv"
+            file_types = (("CSV files", "*.csv"),)
+            initial_name = "crane_operator_summary.csv"
+        elif file_format == "xlsx":
+            extension = ".xlsx"
+            file_types = (("Excel workbooks", "*.xlsx"),)
+            initial_name = "crane_operator_summary.xlsx"
+        else:
+            raise ValueError(f"Unsupported summary format: {file_format}")
+
+        parent = self.end_dialog or self.root
+        filename = filedialog.asksaveasfilename(
+            parent=parent,
+            title="Save game summary",
+            defaultextension=extension,
+            initialfile=initial_name,
+            filetypes=file_types,
+        )
+        if not filename:
+            return
+
+        path = Path(filename)
+        try:
+            if file_format == "csv":
+                save_summary_csv(path, self.game)
+            else:
+                save_summary_xlsx(path, self.game)
+        except (OSError, csv.Error, zipfile.BadZipFile, zipfile.LargeZipFile) as error:
+            messagebox.showerror(
+                "Could not save summary",
+                f"Unable to save {path.name}:\n{error}",
+                parent=parent,
+            )
+            return
+
+        self.game.status = f"Saved summary to {path.name}."
+        self._refresh()
+        messagebox.showinfo(
+            "Summary saved",
+            f"Saved the game summary to:\n{path}",
+            parent=parent,
+        )
+
+    def _open_summary(self) -> None:
+        parent = self.end_dialog or self.root
+        filename = filedialog.askopenfilename(
+            parent=parent,
+            title="Open game summary",
+            filetypes=(
+                ("Crane Operator summaries", ("*.csv", "*.xlsx")),
+                ("CSV files", "*.csv"),
+                ("Excel workbooks", "*.xlsx"),
+            ),
+        )
+        if not filename:
+            return
+
+        path = Path(filename)
+        try:
+            rows = open_summary_file(path)
+        except (
+            OSError,
+            UnicodeDecodeError,
+            csv.Error,
+            zipfile.BadZipFile,
+            zipfile.LargeZipFile,
+            ET.ParseError,
+            IndexError,
+            KeyError,
+            ValueError,
+        ) as error:
+            messagebox.showerror(
+                "Could not open summary",
+                f"Unable to open {path.name}:\n{error}",
+                parent=parent,
+            )
+            return
+        self._display_summary(path.name, rows)
+
+    def _display_summary(
+        self, title: str, rows: list[dict[str, str]]
+    ) -> None:
+        window = tk.Toplevel(self.root)
+        window.title(f"Game summary - {title}")
+        window.geometry("1050x360")
+        window.minsize(760, 260)
+        frame = ttk.Frame(window, padding=10)
+        frame.pack(fill=tk.BOTH, expand=True)
+        columns = SUMMARY_FIELDS
+        headings = {
+            "record_type": "Record",
+            "load_id": "Load",
+            "load_weight_lb": "Weight (lb)",
+            "time_per_load_seconds": "Time per load (s)",
+            "score": "Score",
+            "time_remaining_seconds": "Time remaining (s)",
+            "round_status": "Round status",
+        }
+        table = ttk.Treeview(frame, columns=columns, show="headings")
+        for column in columns:
+            table.heading(column, text=headings[column])
+            table.column(column, width=145, minwidth=90, stretch=True)
+        vertical_scroll = ttk.Scrollbar(
+            frame, orient=tk.VERTICAL, command=table.yview
+        )
+        horizontal_scroll = ttk.Scrollbar(
+            frame, orient=tk.HORIZONTAL, command=table.xview
+        )
+        table.configure(
+            yscrollcommand=vertical_scroll.set,
+            xscrollcommand=horizontal_scroll.set,
+        )
+        table.grid(row=0, column=0, sticky="nsew")
+        vertical_scroll.grid(row=0, column=1, sticky="ns")
+        horizontal_scroll.grid(row=1, column=0, sticky="ew")
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+        for row in rows:
+            table.insert("", tk.END, values=[row[field] for field in columns])
 
     def _refresh(self) -> None:
         game = self.game
