@@ -19,3 +19,9 @@ Keep prompts used to plan or work on this project in this file.
 - **Asked:** Update `spec.md` to describe a Python desktop app using Tkinter; do not build it.
 - **Changed:** Reframed the requirements for a resizable Tkinter desktop app while retaining the crane-game rules and removing web/mobile-specific requirements.
 - **Worked:** Yes; verified the specification describes Tkinter and requests no app implementation.
+
+## Tkinter desktop app implementation
+
+- **Asked:** Build the desktop app described in `spec.md`, using `index.html` as a behavioral reference.
+- **Changed:** Added `crane_operator_app.py` with the Tkinter game interface and mechanics, plus focused model tests in `02_validation/test_crane_operator_app.py`.
+- **Worked:** Yes; all 11 tests passed, Python compilation passed, and the Tk window, event loop, and keyboard movement smoke checks passed.
