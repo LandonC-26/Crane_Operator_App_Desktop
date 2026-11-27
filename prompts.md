@@ -31,3 +31,9 @@ Keep prompts used to plan or work on this project in this file.
 - **Asked:** Explain how to open the desktop app.
 - **Changed:** Provided the command to run it from the project folder.
 - **Worked:** Yes; the launch instructions use the verified app entry point.
+
+## Specification validation run
+
+- **Asked:** Run all validation cases in `spec.md` against the app's calculations and report expected versus actual values.
+- **Changed:** Ran the existing test suite plus targeted model and Tkinter checks for the documented calculations, limits, zones, score, timer, pause, restart, workers, sliders, keyboard, and resizing.
+- **Worked:** Yes; all checks passed after accounting for the 1280x720 test display's vertical size limit.
