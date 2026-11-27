@@ -49,3 +49,9 @@ Keep prompts used to plan or work on this project in this file.
 - **Asked:** Add Excel export alongside the summary-file feature.
 - **Changed:** Added a standard-library `.xlsx` workbook export, File-menu save/open actions, and CSV/Excel save options in the end-of-round dialog.
 - **Worked:** Yes; all 17 tests passed, and both formats saved and reopened with the expected summary rows.
+
+## CSV file appearance
+
+- **Asked:** Explain why the saved CSV appears as an Excel file in File Explorer.
+- **Changed:** Verified the saved file has a `.csv` extension and comma-separated text contents; no app code change was needed.
+- **Worked:** Yes; the file is a CSV, and Windows is displaying it with Excel's associated file type/icon.
